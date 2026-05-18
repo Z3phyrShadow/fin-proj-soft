@@ -1,29 +1,48 @@
 from picamera2 import Picamera2
-import orcas_attributes
 
-picam2 = Picamera2()
-mode = picam2.sensor_modes[3]
 
-def init():       
-    config = picam2.create_still_configuration(main={'format': 'XRGB8888', 'size': (640, 480)}, 
-                                               sensor={'output_size': mode['size'], 'bit_depth': mode['bit_depth']})                                             
-    picam2.configure(config)
-    picam2.start()
-    
-def switch_cam_zoom_level(level):    
-    if (level != orcas_attributes.status['camera_zoom_level']):
-        picam2.stop()        
-        if (level == 1):
-            config = picam2.create_still_configuration(main={'format': 'XRGB8888', 'size': (640, 480)}, 
-                                                       sensor={'output_size': mode['size'], 'bit_depth': mode['bit_depth']})
-            orcas_attributes.status['aim_icon_size'] = 60
-        elif (level == 2):
-            config = picam2.create_still_configuration(main={'format': 'XRGB8888', 'size': (1640, 1232)}, 
-                                                       sensor={'output_size': mode['size'], 'bit_depth': mode['bit_depth']})           
-            orcas_attributes.status['aim_icon_size'] = 90
-        orcas_attributes.status['camera_zoom_level'] = level
-        picam2.configure(config)
-        picam2.start()      
-        
-def capture():
-    return picam2.capture_array()
+class OrcasCamera:
+    """
+    Encapsulates all Pi Camera Module 3 access via picamera2/libcamera.
+
+    Pi Camera Module 3 is NOT a V4L2 device — cv2.VideoCapture(0) will NOT
+    work. This class must be used for all frame capture in the ORCAS system.
+
+    Usage:
+        camera = OrcasCamera(resolution=(640, 480))
+        camera.start()
+        frame = camera.capture()   # returns RGB888 ndarray usable by YOLO
+        camera.stop()
+    """
+
+    def __init__(self, resolution=(640, 480)):
+        """
+        Initialise and configure the camera. Does NOT start streaming yet.
+        Call start() separately to allow a settle delay before first capture.
+
+        Args:
+            resolution: (width, height) tuple. Default 640x480.
+        """
+        self.picam2 = Picamera2()
+        config = self.picam2.create_preview_configuration(
+            main={"size": resolution, "format": "RGB888"}
+        )
+        self.picam2.configure(config)
+        print(f"OrcasCamera: configured at {resolution[0]}x{resolution[1]} RGB888")
+
+    def start(self):
+        """Start the camera streaming pipeline."""
+        self.picam2.start()
+        print("OrcasCamera: streaming started")
+
+    def capture(self):
+        """
+        Capture and return the current frame as a numpy ndarray (RGB888).
+        Directly usable by YOLO and OpenCV without any conversion.
+        """
+        return self.picam2.capture_array()
+
+    def stop(self):
+        """Stop the camera streaming pipeline and release resources."""
+        self.picam2.stop()
+        print("OrcasCamera: streaming stopped")

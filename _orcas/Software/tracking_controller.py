@@ -7,7 +7,7 @@ from target_detector import TargetDetector
 class TrackingController:
     def __init__(self):
         self.state = 'standby'
-        self.dt = 0.2  # 5 Hz nominal loop time
+        self.dt = 0.025  # sensible default (~40 FPS); overwritten each frame by actual measured dt
         
         self.standby_timeout = 5.0
         self.standby_timer = 0.0
@@ -24,6 +24,7 @@ class TrackingController:
         self.Ki = {'pan': 0.02, 'tilt': 0.02}
         self.Kd = {'pan': 0.08, 'tilt': 0.08}
         
+        self.I_max = {'pan': 50.0, 'tilt': 50.0}
         self.I_term_prev = {'pan': 0, 'tilt': 0}
         self.offset_prev = {'pan': 0, 'tilt': 0}
 
@@ -55,15 +56,21 @@ class TrackingController:
 
     def pid_ctrl(self, offset_x, offset_y):
         P_pan = offset_x * self.Kp['pan']
-        I_pan = self.I_term_prev['pan'] + (offset_x * self.Ki['pan'])
-        D_pan = (offset_x - self.offset_prev['pan']) * self.Kd['pan']
+        # I term scaled by dt so the accumulated error is time-correct
+        I_pan = self.I_term_prev['pan'] + (offset_x * self.Ki['pan'] * self.dt)
+        # Anti-windup clamp
+        I_pan = max(-self.I_max['pan'], min(self.I_max['pan'], I_pan))
+        # D term divided by dt so the rate-of-change is time-correct
+        D_pan = (offset_x - self.offset_prev['pan']) * self.Kd['pan'] / self.dt
         self.I_term_prev['pan'] = I_pan
         self.offset_prev['pan'] = offset_x
         out_pan = P_pan + I_pan + D_pan
 
         P_tilt = offset_y * self.Kp['tilt']
-        I_tilt = self.I_term_prev['tilt'] + (offset_y * self.Ki['tilt'])
-        D_tilt = (offset_y - self.offset_prev['tilt']) * self.Kd['tilt']
+        I_tilt = self.I_term_prev['tilt'] + (offset_y * self.Ki['tilt'] * self.dt)
+        # Anti-windup clamp
+        I_tilt = max(-self.I_max['tilt'], min(self.I_max['tilt'], I_tilt))
+        D_tilt = (offset_y - self.offset_prev['tilt']) * self.Kd['tilt'] / self.dt
         self.I_term_prev['tilt'] = I_tilt
         self.offset_prev['tilt'] = offset_y
         out_tilt = P_tilt + I_tilt + D_tilt
@@ -74,7 +81,9 @@ class TrackingController:
         self.I_term_prev = {'pan': 0, 'tilt': 0}
         self.offset_prev = {'pan': 0, 'tilt': 0}
 
-    def update(self, frame):
+    def update(self, frame, dt):
+        # Store real dt; guard against a zero value on the very first frame
+        self.dt = max(dt, 0.001)
         ret, pan, tilt = orcas_serial.get_pan_tilt_curr_angle()
         if ret == 0:
             self.curr_pan_angle = pan

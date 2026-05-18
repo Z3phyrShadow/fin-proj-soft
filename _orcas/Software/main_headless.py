@@ -1,7 +1,7 @@
 import time
 import numpy as np
 import orcas_serial
-from picamera2 import Picamera2
+from orcas_camera import OrcasCamera
 from tracking_controller import TrackingController
 
 def main():
@@ -24,37 +24,31 @@ def main():
     # Pi Camera Module 3 is NOT a V4L2 device — cv2.VideoCapture(0) will NOT
     # work. It must be accessed through picamera2 / libcamera.
     print("Initialising Pi Camera Module 3...")
-    picam2 = Picamera2()
-    config = picam2.create_preview_configuration(
-        main={"size": (640, 480), "format": "RGB888"}
-    )
-    picam2.configure(config)
-    picam2.start()
+    camera = OrcasCamera(resolution=(640, 480))
+    camera.start()
     time.sleep(1)   # allow auto-exposure to settle
     print("Camera ready.")
 
     tracker = TrackingController()
 
     print("Entering Main Loop. Press Ctrl+C to stop.")
+    prev_time = time.time()   # used to compute real dt each iteration
     try:
         while True:
-            start_time = time.time()
+            now = time.time()
+            dt = now - prev_time
+            prev_time = now
 
             # capture_array() returns an ndarray (RGB888) directly usable by YOLO
-            frame = picam2.capture_array()
+            frame = camera.capture()
             if frame is None or frame.size == 0:
                 print("Failed to grab frame from camera. Retrying...")
                 time.sleep(0.5)
                 continue
 
-            # Run the autonomous state machine
-            tracker.update(frame)
-
-            # Maintain loop rate
-            elapsed = time.time() - start_time
-            sleep_time = tracker.dt - elapsed
-            if sleep_time > 0:
-                time.sleep(sleep_time)
+            # Run the autonomous state machine, passing real elapsed time
+            tracker.update(frame, dt)
+            tracker.laser.tick()
 
     except KeyboardInterrupt:
         print("\nKeyboardInterrupt received. Stopping ORCAS...")
@@ -64,7 +58,7 @@ def main():
         import traceback; traceback.print_exc()
 
     finally:
-        picam2.stop()
+        camera.stop()
         orcas_serial.kill()
         tracker.laser.cleanup()
         print("Cleanup complete. Exiting.")
