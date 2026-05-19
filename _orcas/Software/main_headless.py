@@ -1,5 +1,4 @@
 import time
-import numpy as np
 import orcas_serial
 from orcas_camera import OrcasCamera
 from tracking_controller import TrackingController
@@ -24,16 +23,18 @@ def main():
     # Pi Camera Module 3 is NOT a V4L2 device — cv2.VideoCapture(0) will NOT
     # work. It must be accessed through picamera2 / libcamera.
     print("Initialising Pi Camera Module 3...")
-    camera = OrcasCamera(resolution=(640, 480))
-    camera.start()
-    time.sleep(1)   # allow auto-exposure to settle
-    print("Camera ready.")
-
-    tracker = TrackingController()
-
-    print("Entering Main Loop. Press Ctrl+C to stop.")
-    prev_time = time.time()   # used to compute real dt each iteration
+    camera = None
+    tracker = None
     try:
+        camera = OrcasCamera(resolution=(640, 480))
+        camera.start()
+        time.sleep(1)   # allow auto-exposure to settle
+        print("Camera ready.")
+
+        tracker = TrackingController()
+
+        print("Entering Main Loop. Press Ctrl+C to stop.")
+        prev_time = time.time()   # used to compute real dt each iteration
         while True:
             now = time.time()
             dt = now - prev_time
@@ -58,9 +59,11 @@ def main():
         import traceback; traceback.print_exc()
 
     finally:
-        camera.stop()
+        if camera is not None:
+            camera.stop()
         orcas_serial.kill()
-        tracker.laser.cleanup()
+        if tracker is not None:
+            tracker.laser.cleanup()
         print("Cleanup complete. Exiting.")
 
 if __name__ == "__main__":

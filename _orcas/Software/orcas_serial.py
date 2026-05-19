@@ -163,8 +163,8 @@ def set_pan_tilt_rotate_angle(pan_angle, tilt_angle):
     global orcas_serial
             
     if orcas_serial and orcas_serial.is_open:
-        pan = int(pan_angle * 10)
-        tilt = int(tilt_angle * 10)
+        pan = round(pan_angle * 10)
+        tilt = round(tilt_angle * 10)
         data_to_send = bytearray([cmd_header, 
                                   cmd_code['SET_PAN_TILT_ROTATE_ANGLE'], 
                                   (pan >> 8) & 0xFF,

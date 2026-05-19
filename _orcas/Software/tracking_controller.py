@@ -3,6 +3,7 @@ import math
 import orcas_serial
 from laser_control import LaserControl
 from target_detector import TargetDetector
+from kalman_tracker import KalmanTracker
 
 class TrackingController:
     def __init__(self):
@@ -36,6 +37,9 @@ class TrackingController:
         # Internal state tracking for serial angles
         self.curr_tilt_angle = 0
         self.curr_pan_angle = 0
+
+        # Kalman filter for target position smoothing and occlusion bridging
+        self.kalman = KalmanTracker()
 
     def interpolate(self, x, x1, y1, x2, y2):
         return y1 + (x - x1) * (y2 - y1) / (x2 - x1) 
@@ -84,10 +88,6 @@ class TrackingController:
     def update(self, frame, dt):
         # Store real dt; guard against a zero value on the very first frame
         self.dt = max(dt, 0.001)
-        ret, pan, tilt = orcas_serial.get_pan_tilt_curr_angle()
-        if ret == 0:
-            self.curr_pan_angle = pan
-            self.curr_tilt_angle = tilt
 
         if self.state == 'standby':
             self.standby_timer += self.dt
@@ -97,9 +97,15 @@ class TrackingController:
                 print("Transition to tilt_homing")
 
         elif self.state == 'tilt_homing':
+            # Read current angles only here, where they are actually needed
+            ret, pan, tilt = orcas_serial.get_pan_tilt_curr_angle()
+            if ret == 0:
+                self.curr_pan_angle = pan
+                self.curr_tilt_angle = tilt
             # Level the barrel
             orcas_serial.set_pan_tilt_rotate_angle(0, -self.curr_tilt_angle)
             if abs(self.curr_tilt_angle) < 1.0:
+                self.kalman.reset()  # fresh filter for the next engagement
                 self.state = 'searching'
                 self.searching_timer = 0
                 self.reset_pid()
@@ -108,38 +114,70 @@ class TrackingController:
         elif self.state == 'searching':
             cx, cy = self.detector.detect_target(frame)
             if cx >= 0 and cy >= 0:
-                self.searching_timer = 0 # reset because we found a target
-                
+                # ── YOLO hit: predict then correct, use smoothed position ────
+                self.searching_timer = 0  # reset because we found a target
+                if self.kalman.initialized:
+                    self.kalman.predict(self.dt)
+                self.kalman.update(cx, cy)
+                # Replace raw YOLO centre with Kalman-smoothed estimate
+                cx = int(self.kalman.state[0])
+                cy = int(self.kalman.state[1])
+
                 offset_x = cx - self.frame_center['x']
-                offset_y = self.frame_center['y'] - cy # typical image coords have inverted Y
+                offset_y = self.frame_center['y'] - cy  # typical image coords have inverted Y
 
                 # Convert pixel offset to motor steps via PID (which outputs pixel correction)
                 # and then from pixel correction to angles. Or apply PID directly to angle errors.
                 # Following handoff PID wrapper:
                 pid_x, pid_y = self.pid_ctrl(offset_x, offset_y)
-                
+
                 # Fetch aiming distance
                 ret, dist = orcas_serial.get_aiming_distance()
                 if ret != 0 or dist == 0:
                     dist = 2000
-                
+
                 # Using the handoff suggested pixel_to_angle:
                 pan_delta, tilt_delta = self.pixel_to_angle(pid_x, pid_y, dist)
-                
+
                 # The returned pan_delta will be positive if to the right, negative if to the left.
                 if offset_x < 0: pan_delta = -pan_delta
                 if offset_y < 0: tilt_delta = -tilt_delta
-                
+
                 orcas_serial.set_pan_tilt_rotate_angle(pan_delta, tilt_delta)
 
                 if abs(offset_x) < self.aim_icon_size and abs(offset_y) < self.aim_icon_size:
                     # Target acquired in the center crosshair
                     print(f"Target Acquired! Offsets: ({offset_x}, {offset_y})")
                     self.laser.fire(0.15)
+
+            elif (self.kalman.initialized and
+                  self.kalman.frames_without_detection < self.kalman.max_predict_frames):
+                # ── YOLO miss, Kalman still confident: predict-only bridging ─
+                # Do NOT reset searching_timer or PID — keep tracking continuity
+                self.kalman.frames_without_detection += 1
+                cx, cy = self.kalman.predict(self.dt)
+
+                offset_x = cx - self.frame_center['x']
+                offset_y = self.frame_center['y'] - cy  # typical image coords have inverted Y
+
+                pid_x, pid_y = self.pid_ctrl(offset_x, offset_y)
+
+                ret, dist = orcas_serial.get_aiming_distance()
+                if ret != 0 or dist == 0:
+                    dist = 2000
+
+                pan_delta, tilt_delta = self.pixel_to_angle(pid_x, pid_y, dist)
+
+                if offset_x < 0: pan_delta = -pan_delta
+                if offset_y < 0: tilt_delta = -tilt_delta
+
+                orcas_serial.set_pan_tilt_rotate_angle(pan_delta, tilt_delta)
+
             else:
-                # No target found
+                # ── No target and Kalman budget exhausted (or never started) ─
                 self.searching_timer += self.dt
                 self.reset_pid()
+                self.kalman.reset()
                 if self.searching_timer > self.searching_timeout:
                     self.state = 'standby'
                     self.searching_timer = 0
