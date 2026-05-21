@@ -17,7 +17,6 @@ def main():
         print("  - Check USB cable (Nucleo micro-USB → Pi USB-A)")
         print("  - Verify firmware is flashed on the Nucleo")
         print("  - Run: ls /dev/ttyACM* to confirm device exists")
-        # Continue anyway so camera/YOLO can still be tested independently.
 
     # ── Camera init (Pi Camera Module 3 via picamera2/libcamera) ──────────────
     # Pi Camera Module 3 is NOT a V4L2 device — cv2.VideoCapture(0) will NOT
