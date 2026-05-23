@@ -1,10 +1,22 @@
 import time
+import webbrowser
 import orcas_serial
 from orcas_camera import OrcasCamera
 from tracking_controller import TrackingController
+import web_server
 
 def main():
     print("Starting ORCAS Autonomous Tracker...")
+
+    # Start the web dashboard in a background thread
+    print("Starting Web Server...")
+    web_server.start_background_server()
+    
+    # Automatically open the dashboard in the default browser
+    try:
+        webbrowser.open("http://127.0.0.1:5000")
+    except Exception as e:
+        print(f"Could not open browser automatically: {e}")
 
     # ── STM32 UART init ────────────────────────────────────────────────────────
     # The Nucleo resets when the serial port is opened (DTR toggles). Wait long
@@ -49,6 +61,13 @@ def main():
             # Run the autonomous state machine, passing real elapsed time
             tracker.update(frame, dt)
             tracker.laser.tick()
+            
+            # Fetch distance for telemetry
+            ret, dist = orcas_serial.get_aiming_distance()
+            distance_mm = dist if ret == 0 else 0
+            
+            # Update web server state with the latest info
+            web_server.update_state(frame, tracker, distance_mm)
 
     except KeyboardInterrupt:
         print("\nKeyboardInterrupt received. Stopping ORCAS...")
